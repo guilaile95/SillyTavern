@@ -755,6 +755,74 @@ async function importFromYaml(uploadPath, context, preservedFileName) {
 }
 
 /**
+ * Imports a plain text prompt file as a prompt-play character.
+ * The file content is stored verbatim as the character system prompt so that it
+ * overrides the default Main Prompt, keeping the experience close to pasting the
+ * same text into a plain AI chat.
+ * @param {string} uploadPath Path to the uploaded file
+ * @param {object} params Import context
+ * @param {import("express").Request} params.request Express request object
+ * @param {string|undefined} preservedFileName Preserved file name
+ * @returns {Promise<string>} Internal name of the character
+ */
+async function importFromTxt(uploadPath, { request }, preservedFileName) {
+    const fileText = fs.readFileSync(uploadPath, 'utf8');
+    const originalName = request.file?.originalname || path.basename(uploadPath);
+    fs.unlinkSync(uploadPath);
+
+    const trimmed = fileText.trim();
+    if (!trimmed) {
+        console.warn('Refusing to import an empty text prompt file');
+        return '';
+    }
+
+    const titleLine = (trimmed.split(/\r?\n/).find(line => line.trim().length > 0) ?? '').trim().replace(/^#+\s*/, '');
+    const name = sanitize(titleLine.slice(0, 100)) || sanitize(path.parse(originalName).name) || 'Prompt Play';
+    console.info(`Importing text prompt as prompt-play character: ${name}`);
+
+    const fileName = preservedFileName || getPngName(name, request.user.directories);
+    const char = {
+        spec: 'chara_card_v2',
+        spec_version: '2.0',
+        name: name,
+        description: '',
+        personality: '',
+        scenario: '',
+        first_mes: '',
+        mes_example: '',
+        creatorcomment: `Imported from ${originalName}`,
+        avatar: 'none',
+        chat: `${name} - ${humanizedDateTime()}`,
+        talkativeness: 0.5,
+        fav: false,
+        creator: '',
+        tags: [],
+        data: {
+            name: name,
+            description: '',
+            personality: '',
+            scenario: '',
+            first_mes: '',
+            mes_example: '',
+            creator_notes: `Imported from ${originalName}`,
+            system_prompt: fileText,
+            post_history_instructions: '',
+            tags: [],
+            creator: '',
+            character_version: '',
+            alternate_greetings: [],
+            extensions: {
+                talkativeness: 0.5,
+                fav: false,
+                world: '',
+            },
+        },
+    };
+    const result = await writeCharacterData(DEFAULT_AVATAR_PATH, JSON.stringify(char), fileName, request);
+    return result ? fileName : '';
+}
+
+/**
  * Imports a character card from CharX (ZIP) file.
  * @param {string} uploadPath
  * @param {object} params
@@ -1569,6 +1637,8 @@ router.post('/import', async function (request, response) {
         'png': importFromPng,
         'charx': importFromCharX,
         'byaf': importFromByaf,
+        'txt': importFromTxt,
+        'md': importFromTxt,
     };
 
     try {
